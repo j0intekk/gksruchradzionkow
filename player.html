@@ -597,7 +597,7 @@
                 const condChunks = [];
                 while (condPos + 4 <= payload.length) {
                   const condSize = payload[condPos] | (payload[condPos + 1] << 8);
-                  const condKey = payload[condPos + 2, condPos + 4);
+                  const condKey = payload.slice(condPos + 2, condPos + 4);
                   const endCond = condSize === 0 ? payload.length : Math.min(payload.length, condPos + condSize);
                   const rawAct = payload.slice(condPos + 4, endCond);
                   const patchedAct = patchActionBytes(rawAct);

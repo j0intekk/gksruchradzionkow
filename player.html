@@ -12,7 +12,7 @@
   <style>
     body {
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      background-color: #0b0e14;
+      background-color: #090b10;
       color: #e2e8f0;
       user-select: none;
     }
@@ -24,13 +24,6 @@
     }
     .stage-grid {
       background-color: #090b10;
-      background-image:
-        linear-gradient(45deg, #101520 25%, transparent 25%),
-        linear-gradient(-45deg, #101520 25%, transparent 25%),
-        linear-gradient(45deg, transparent 75%, #101520 75%),
-        linear-gradient(-45deg, transparent 75%, #101520 75%);
-      background-size: 24px 24px;
-      background-position: 0 0, 0 12px, 12px -12px, -12px 0;
     }
     ::-webkit-scrollbar {
       width: 6px;
@@ -146,7 +139,7 @@
       };
     })();
 
-    // Hook Web Audio API
+    // Hook Web Audio API so Ruffle's AudioContext always resumes on any gesture or state change
     (function hookWebAudio() {
       const OrigAC = window.AudioContext || window.webkitAudioContext;
       if (!OrigAC) return;
@@ -154,6 +147,11 @@
       const WrappedAC = function (...args) {
         const ctx = new OrigAC(...args);
         bridge.audioContexts.add(ctx);
+        ctx.addEventListener('statechange', () => {
+          if (ctx.state === 'suspended') {
+            ctx.resume().catch(() => {});
+          }
+        });
         const origClose = ctx.close.bind(ctx);
         ctx.close = function () {
           bridge.audioContexts.delete(ctx);
@@ -336,13 +334,13 @@
       };
     })();
 
-    // Configure Ruffle before its script loads
+    // Configure Ruffle before its script loads (visible unmute overlay so browser audio unlocks cleanly)
     window.RufflePlayer = window.RufflePlayer || {};
     window.RufflePlayer.config = {
       publicPath: 'https://unpkg.com/@ruffle-rs/ruffle/',
       polyfills: false,
       autoplay: 'on',
-      unmuteOverlay: 'hidden',
+      unmuteOverlay: 'visible',
       letterbox: 'on',
       allowScriptAccess: true,
       openUrlMode: 'allow',
@@ -351,12 +349,12 @@
   </script>
   <script src="https://unpkg.com/@ruffle-rs/ruffle/ruffle.js"></script>
 </head>
-<body class="h-screen w-screen overflow-hidden flex flex-col">
+<body class="h-screen w-screen overflow-hidden flex flex-col bg-[#090b10]">
 
   <!-- Main Workspace -->
-  <div class="flex-1 flex overflow-hidden relative">
+  <div class="flex-1 flex overflow-hidden relative bg-[#090b10]">
     <!-- Primary Stage Area -->
-    <main id="drop-zone" class="flex-1 relative stage-grid flex items-center justify-center overflow-hidden">
+    <main id="drop-zone" class="flex-1 relative stage-grid flex items-center justify-center overflow-hidden bg-[#090b10]">
 
       <!-- Minimal Loading State while auto-loading CD files from site directory -->
       <div id="welcome-screen" class="flex flex-col items-center justify-center text-center px-4">
@@ -364,24 +362,26 @@
       </div>
 
       <!-- Ruffle SWF Stage Container -->
-      <div id="swf-stage" class="w-full h-full hidden items-center justify-center overflow-y-auto overflow-x-hidden"></div>
+      <div id="swf-stage" class="w-full h-full hidden items-center justify-center overflow-y-auto overflow-x-hidden bg-[#090b10]"></div>
 
-      <!-- Integrated Sandboxed HTML Viewer Container -->
-      <div id="html-stage" class="w-full h-full hidden flex-col bg-white">
-        <div class="bg-slate-900 text-slate-200 px-3 py-1.5 hidden items-center justify-between text-xs border-b border-slate-800 shrink-0">
-          <div class="flex items-center gap-2 truncate">
-            <span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 font-semibold text-[10px]">HTML VIEW</span>
-            <span id="html-url-display" class="mono truncate text-slate-300"></span>
+      <!-- Integrated Sandboxed HTML Viewer Container (matched to first page's rendered width) -->
+      <div id="html-stage" class="w-full h-full hidden flex-col items-center justify-start bg-[#090b10] overflow-y-auto overflow-x-hidden">
+        <div id="html-frame-shell" class="w-full flex-1 flex flex-col bg-white overflow-hidden">
+          <div class="bg-slate-900 text-slate-200 px-3 py-1.5 hidden items-center justify-between text-xs border-b border-slate-800 shrink-0">
+            <div class="flex items-center gap-2 truncate">
+              <span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 font-semibold text-[10px]">HTML VIEW</span>
+              <span id="html-url-display" class="mono truncate text-slate-300"></span>
+            </div>
+            <button id="btn-return-swf" class="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-medium text-xs transition cursor-pointer shrink-0">
+              Return to SWF
+            </button>
           </div>
-          <button id="btn-return-swf" class="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-medium text-xs transition cursor-pointer shrink-0">
-            Return to SWF
-          </button>
+          <iframe id="html-iframe" sandbox="allow-scripts allow-forms allow-modals" class="w-full flex-1 border-0 bg-white"></iframe>
         </div>
-        <iframe id="html-iframe" sandbox="allow-scripts allow-forms allow-modals" class="w-full flex-1 border-0 bg-white"></iframe>
       </div>
 
       <!-- Dedicated Native Video Stage Container -->
-      <div id="video-stage" class="w-full h-full hidden flex-col bg-[#090b10] text-slate-200">
+      <div id="video-stage" class="w-full h-full hidden flex-col items-center justify-center bg-[#090b10] text-slate-200">
         <div id="video-stage-content" class="w-full h-full flex flex-col items-center justify-center p-3 text-center overflow-hidden"></div>
       </div>
 
@@ -404,13 +404,16 @@
         homeEntry: null,
         history: [],
         historyIndex: -1,
-        currentSwfMeta: null
+        currentSwfMeta: null,
+        firstPageNaturalWidth: null,
+        firstPageRenderedWidth: null
       };
 
       const welcomeScreen = document.getElementById('welcome-screen');
       const autoLoadStatus = document.getElementById('auto-load-status');
       const swfStage = document.getElementById('swf-stage');
       const htmlStage = document.getElementById('html-stage');
+      const htmlFrameShell = document.getElementById('html-frame-shell');
       const htmlIframe = document.getElementById('html-iframe');
       const htmlUrlDisplay = document.getElementById('html-url-display');
       const videoStage = document.getElementById('video-stage');
@@ -594,7 +597,7 @@
                 const condChunks = [];
                 while (condPos + 4 <= payload.length) {
                   const condSize = payload[condPos] | (payload[condPos + 1] << 8);
-                  const condKey = payload.slice(condPos + 2, condPos + 4);
+                  const condKey = payload[condPos + 2, condPos + 4);
                   const endCond = condSize === 0 ? payload.length : Math.min(payload.length, condPos + condSize);
                   const rawAct = payload.slice(condPos + 4, endCond);
                   const patchedAct = patchActionBytes(rawAct);
@@ -702,14 +705,31 @@
         return null;
       }
 
+      function getReferencePageWidth(stageW) {
+        if (appState.firstPageRenderedWidth && appState.firstPageRenderedWidth > 0) {
+          return Math.min(stageW, appState.firstPageRenderedWidth);
+        }
+        return stageW;
+      }
+
+      function updateHtmlStageSizing() {
+        if (!htmlFrameShell) return;
+        const stageW = htmlStage.clientWidth || swfStage.clientWidth || window.innerWidth || 800;
+        const targetW = getReferencePageWidth(stageW);
+        htmlFrameShell.style.width = `${targetW}px`;
+        htmlFrameShell.style.maxWidth = '100%';
+      }
+
       function updateSwfStageSizing() {
+        updateHtmlStageSizing();
         if (swfStage.classList.contains('hidden') || !appState.rufflePlayer) return;
         const meta = appState.currentSwfMeta;
         const stageW = swfStage.clientWidth || 800;
         const stageH = swfStage.clientHeight || 600;
 
         if (!meta || !meta.width || !meta.height) {
-          appState.rufflePlayer.style.width = '100%';
+          const fallbackW = getReferencePageWidth(stageW);
+          appState.rufflePlayer.style.width = `${fallbackW}px`;
           appState.rufflePlayer.style.height = '100%';
           appState.rufflePlayer.style.aspectRatio = '';
           swfStage.classList.add('items-center', 'justify-center');
@@ -717,29 +737,41 @@
           return;
         }
 
-        const isTall = meta.height > 620 || meta.height > meta.width * 1.05;
-        if (isTall) {
-          const targetW = Math.max(320, stageW - 12);
-          const targetH = Math.round(targetW * (meta.height / meta.width));
-          appState.rufflePlayer.style.width = `${targetW}px`;
-          appState.rufflePlayer.style.height = `${targetH}px`;
-          appState.rufflePlayer.style.aspectRatio = `${meta.width} / ${meta.height}`;
+        // First page establishes the reference width; every subsequent page matches that width while preserving proportions
+        if (!appState.firstPageNaturalWidth) {
+          appState.firstPageNaturalWidth = meta.width;
+          const initialScale = Math.min(stageW / meta.width, stageH / meta.height);
+          appState.firstPageRenderedWidth = Math.round(meta.width * initialScale);
+        }
+
+        const targetW = getReferencePageWidth(stageW);
+        const targetH = Math.round(targetW * (meta.height / meta.width));
+        appState.rufflePlayer.style.width = `${targetW}px`;
+        appState.rufflePlayer.style.height = `${targetH}px`;
+        appState.rufflePlayer.style.aspectRatio = `${meta.width} / ${meta.height}`;
+
+        if (targetH > stageH) {
           swfStage.classList.remove('items-center');
           swfStage.classList.add('items-start', 'justify-center');
         } else {
-          const scale = Math.min(stageW / meta.width, stageH / meta.height);
-          const targetW = Math.round(meta.width * scale);
-          const targetH = Math.round(meta.height * scale);
-          appState.rufflePlayer.style.width = `${targetW}px`;
-          appState.rufflePlayer.style.height = `${targetH}px`;
-          appState.rufflePlayer.style.aspectRatio = `${meta.width} / ${meta.height}`;
           swfStage.classList.add('items-center', 'justify-center');
           swfStage.classList.remove('items-start');
         }
       }
 
       if (typeof ResizeObserver !== 'undefined') {
-        const ro = new ResizeObserver(() => updateSwfStageSizing());
+        const ro = new ResizeObserver(() => {
+          if (appState.firstPageNaturalWidth && appState.homeEntry && appState.activeEntry === appState.homeEntry) {
+            const stageW = swfStage.clientWidth || 800;
+            const stageH = swfStage.clientHeight || 600;
+            const meta = appState.currentSwfMeta;
+            if (meta && meta.width && meta.height) {
+              const s = Math.min(stageW / meta.width, stageH / meta.height);
+              appState.firstPageRenderedWidth = Math.round(meta.width * s);
+            }
+          }
+          updateSwfStageSizing();
+        });
         ro.observe(swfStage);
       }
       window.addEventListener('resize', updateSwfStageSizing);
@@ -917,6 +949,7 @@
         videoStage.classList.remove('flex');
         htmlStage.classList.remove('hidden');
         htmlStage.classList.add('flex');
+        updateHtmlStageSizing();
 
         if (modeBadge) modeBadge.textContent = 'HTML';
         if (activePathEl) activePathEl.textContent = entry.path;
@@ -966,7 +999,7 @@
         const helperScript = doc.createElement('script');
         helperScript.textContent = `
           window.RufflePlayer = window.RufflePlayer || {};
-          window.RufflePlayer.config = { publicPath: 'https://unpkg.com/@ruffle-rs/ruffle/', autoplay: 'on', unmuteOverlay: 'hidden', openUrlMode: 'allow' };
+          window.RufflePlayer.config = { publicPath: 'https://unpkg.com/@ruffle-rs/ruffle/', autoplay: 'on', unmuteOverlay: 'visible', openUrlMode: 'allow' };
           window.open = function(u) { if (u) window.parent.postMessage({ type: 'FLASH_STUDIO_NAV', url: u, target: '_blank' }, '*'); return window; };
           document.addEventListener('click', function(ev) {
             var a = ev.target && ev.target.closest ? ev.target.closest('a[href], area[href]') : null;
@@ -1256,8 +1289,11 @@
         });
       }
 
-      ['pointerdown', 'keydown'].forEach((evt) => {
-        window.addEventListener(evt, () => bridge.unlockAudio(), { passive: true });
+      ['pointerdown', 'keydown', 'touchstart'].forEach((evt) => {
+        window.addEventListener(evt, () => {
+          bridge.unlockAudio();
+          applyAudioVolume();
+        }, { passive: true, capture: true });
       });
 
       if (document.readyState === 'loading') {

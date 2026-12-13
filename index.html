@@ -112,7 +112,85 @@
     };
 
     // Guard against Ruffle WebAudio teardown rejections
-// ... existing code ... -->
+    window.addEventListener('unhandledrejection', (e) => {
+      const msg = e && e.reason ? String(e.reason.message || e.reason) : '';
+      if (msg.includes('Closed before resume completed') || msg.includes('AudioContext') || msg.includes('closure invoked recursively or after being dropped')) {
+        e.preventDefault();
+      }
+    });
+
+    // Suppress transient Ruffle WASM dropped-closure errors during SWF switching
+    window.addEventListener('error', (e) => {
+      const msg = e && e.message ? String(e.message) : '';
+      if (msg.includes('closure invoked recursively or after being dropped')) {
+        e.preventDefault();
+      }
+    });
+
+    // Guard requestAnimationFrame against Ruffle wasm-bindgen dropped-closure ticks during SWF swaps
+    (function hookAnimationFrame() {
+      const origRAF = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = function (cb) {
+        if (typeof cb !== 'function') return origRAF(cb);
+        return origRAF(function (ts) {
+          try {
+            return cb(ts);
+          } catch (err) {
+            const msg = err && err.message ? String(err.message) : String(err || '');
+            if (msg.includes('closure invoked recursively or after being dropped')) {
+              return;
+            }
+            throw err;
+          }
+        });
+      };
+    })();
+
+    // Hook Web Audio API
+    (function hookWebAudio() {
+      const OrigAC = window.AudioContext || window.webkitAudioContext;
+      if (!OrigAC) return;
+      const bridge = window.__FLASH_STUDIO_BRIDGE__;
+      const WrappedAC = function (...args) {
+        const ctx = new OrigAC(...args);
+        bridge.audioContexts.add(ctx);
+        const origClose = ctx.close.bind(ctx);
+        ctx.close = function () {
+          bridge.audioContexts.delete(ctx);
+          return origClose().catch(() => {});
+        };
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+        return ctx;
+      };
+      WrappedAC.prototype = OrigAC.prototype;
+      window.AudioContext = WrappedAC;
+      if (window.webkitAudioContext) window.webkitAudioContext = WrappedAC;
+    })();
+
+    // Wrap URL constructor so relative SWF paths inside blob: iframe resolve cleanly
+    (function hookURLConstructor() {
+      const OrigURL = window.URL;
+      const WrappedURL = function (url, base) {
+        try {
+          if (typeof base === 'string' && base.startsWith('blob:')) {
+            return new OrigURL(url, window.location.origin + '/');
+          }
+          return base !== undefined ? new OrigURL(url, base) : new OrigURL(url);
+        } catch (err) {
+          if (typeof url === 'string' && !/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(url)) {
+            return new OrigURL(url, window.location.origin + '/');
+          }
+          throw err;
+        }
+      };
+      WrappedURL.prototype = OrigURL.prototype;
+      WrappedURL.createObjectURL = OrigURL.createObjectURL.bind(OrigURL);
+      WrappedURL.revokeObjectURL = OrigURL.revokeObjectURL.bind(OrigURL);
+      window.URL = WrappedURL;
+    })();
+
     // Intercept fetch() for sub-SWFs and assets
     (function hookFetch() {
       const origFetch = window.fetch.bind(window);
@@ -138,7 +216,143 @@
     })();
 
     // Intercept XMLHttpRequest for AS2/AS3 loadMovie / Loader
-// ... existing code ... -->
+    (function hookXHR() {
+      const OrigXHR = window.XMLHttpRequest;
+      const bridge = window.__FLASH_STUDIO_BRIDGE__;
+      window.XMLHttpRequest = function () {
+        const xhr = new OrigXHR();
+        let interceptedEntry = null;
+        const origOpen = xhr.open;
+        const origSend = xhr.send;
+
+        xhr.open = function (method, url, ...rest) {
+          interceptedEntry = bridge.resolveEntry(url);
+          if (interceptedEntry) {
+            this.__interceptedUrl = url;
+            return;
+          }
+          return origOpen.call(this, method, url, ...rest);
+        };
+
+        xhr.send = function () {
+          if (interceptedEntry && interceptedEntry.blob) {
+            const entry = interceptedEntry;
+            (async () => {
+              let buf = await entry.blob.arrayBuffer();
+              if (entry.isSwf && typeof window.__patchSwfForStudio === 'function') {
+                buf = await window.__patchSwfForStudio(buf, !bridge.isLooping);
+              }
+              Object.defineProperty(xhr, 'readyState', { value: 4, configurable: true });
+              Object.defineProperty(xhr, 'status', { value: 200, configurable: true });
+              Object.defineProperty(xhr, 'statusText', { value: 'OK', configurable: true });
+              Object.defineProperty(xhr, 'responseURL', { value: window.location.origin + '/' + entry.path, configurable: true });
+              if (xhr.responseType === 'text' || xhr.responseType === '') {
+                const txt = new TextDecoder().decode(buf);
+                Object.defineProperty(xhr, 'responseText', { value: txt, configurable: true });
+                Object.defineProperty(xhr, 'response', { value: txt, configurable: true });
+              } else {
+                Object.defineProperty(xhr, 'response', { value: buf, configurable: true });
+              }
+              if (typeof xhr.onreadystatechange === 'function') xhr.onreadystatechange();
+              xhr.dispatchEvent(new Event('load'));
+              xhr.dispatchEvent(new Event('loadend'));
+            })();
+            return;
+          }
+          return origSend.call(this);
+        };
+        return xhr;
+      };
+    })();
+
+    // Intercept window.open & anchor clicks used by Ruffle ActionGetURL / navigateToURL
+    (function hookNavigation() {
+      const origOpen = window.open;
+      window.open = function (url, target) {
+        const bridge = window.__FLASH_STUDIO_BRIDGE__;
+        if (url && typeof bridge.onNavigateRequest === 'function') {
+          setTimeout(() => bridge.onNavigateRequest(url, target || '_blank'), 0);
+          return window;
+        }
+        return origOpen ? origOpen.apply(this, arguments) : null;
+      };
+
+      try {
+        const origAssign = window.location.assign.bind(window.location);
+        window.location.assign = function (url) {
+          const bridge = window.__FLASH_STUDIO_BRIDGE__;
+          if (url && typeof bridge.onNavigateRequest === 'function' && bridge.onNavigateRequest(url, '_self')) {
+            return;
+          }
+          return origAssign(url);
+        };
+        const origReplace = window.location.replace.bind(window.location);
+        window.location.replace = function (url) {
+          const bridge = window.__FLASH_STUDIO_BRIDGE__;
+          if (url && typeof bridge.onNavigateRequest === 'function' && bridge.onNavigateRequest(url, '_self')) {
+            return;
+          }
+          return origReplace(url);
+        };
+      } catch (e) {}
+
+      if (window.navigation && typeof window.navigation.addEventListener === 'function') {
+        window.navigation.addEventListener('navigate', (e) => {
+          const destUrl = e && e.destination ? e.destination.url : '';
+          const bridge = window.__FLASH_STUDIO_BRIDGE__;
+          if (destUrl && typeof bridge.onNavigateRequest === 'function') {
+            const handled = bridge.onNavigateRequest(destUrl, '_self');
+            if (handled && e.canIntercept) {
+              e.preventDefault();
+            }
+          }
+        });
+      }
+
+      document.addEventListener('click', (e) => {
+        const anchor = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+        if (!anchor) return;
+        const href = anchor.getAttribute('href');
+        if (!href || href.startsWith('#') || href.startsWith('javascript:')) return;
+        const bridge = window.__FLASH_STUDIO_BRIDGE__;
+        if (typeof bridge.onNavigateRequest === 'function') {
+          const handled = bridge.onNavigateRequest(href, anchor.getAttribute('target') || '_self');
+          if (handled) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }
+      }, true);
+
+      const origAnchorClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        const href = this.getAttribute('href');
+        const bridge = window.__FLASH_STUDIO_BRIDGE__;
+        if (href && typeof bridge.onNavigateRequest === 'function') {
+          const handled = bridge.onNavigateRequest(href, this.getAttribute('target') || '_self');
+          if (handled) return;
+        }
+        return origAnchorClick.apply(this, arguments);
+      };
+    })();
+
+    // Configure Ruffle before its script loads
+    window.RufflePlayer = window.RufflePlayer || {};
+    window.RufflePlayer.config = {
+      publicPath: 'https://unpkg.com/@ruffle-rs/ruffle/',
+      polyfills: false,
+      autoplay: 'on',
+      unmuteOverlay: 'hidden',
+      letterbox: 'on',
+      allowScriptAccess: true,
+      openUrlMode: 'allow',
+      warnOnUnsupportedContent: false
+    };
+  </script>
+  <script src="https://unpkg.com/@ruffle-rs/ruffle/ruffle.js"></script>
+</head>
+<body class="h-screen w-screen overflow-hidden flex flex-col">
+
   <!-- Main Workspace -->
   <div class="flex-1 flex overflow-hidden relative">
     <!-- Primary Stage Area -->
@@ -193,7 +407,6 @@
         currentSwfMeta: null
       };
 
-      const dropZone = document.getElementById('drop-zone');
       const welcomeScreen = document.getElementById('welcome-screen');
       const autoLoadStatus = document.getElementById('auto-load-status');
       const swfStage = document.getElementById('swf-stage');
@@ -252,7 +465,290 @@
       }
 
       // Parse SWF (FWS uncompressed or CWS zlib-compressed) to:
-// ... existing code ... -->
+      // 1) Rewrite ActionGetURL (0x83) targets from "" or "_self" to "_blank" so Ruffle routes every button through window.open
+      // 2) Optionally inject DoAction(ActionStop) before the final ShowFrame so animations never loop while keeping buttons/audio active
+      async function patchSwfForStudio(arrayBuffer, injectStop) {
+        try {
+          const raw = new Uint8Array(arrayBuffer);
+          if (raw.length < 21) return arrayBuffer;
+          const sig = String.fromCharCode(raw[0], raw[1], raw[2]);
+          if (sig !== 'FWS' && sig !== 'CWS') return arrayBuffer;
+
+          const version = raw[3];
+          let bodyBytes;
+          if (sig === 'CWS') {
+            if (typeof DecompressionStream === 'undefined') return arrayBuffer;
+            const ds = new DecompressionStream('deflate');
+            const writer = ds.writable.getWriter();
+            writer.write(raw.slice(8));
+            writer.close();
+            const decompressed = await new Response(ds.readable).arrayBuffer();
+            bodyBytes = new Uint8Array(decompressed);
+          } else {
+            bodyBytes = raw.slice(8);
+          }
+
+          const nbits = bodyBytes[0] >> 3;
+          const rectBits = 5 + nbits * 4;
+          const rectBytes = Math.ceil(rectBits / 8);
+          let pos = rectBytes + 4;
+
+          function patchActionBytes(actBuf) {
+            const out = [];
+            let i = 0;
+            while (i < actBuf.length) {
+              const code = actBuf[i];
+              if (code === 0) {
+                out.push(0);
+                i++;
+                break;
+              }
+              if (code < 0x80) {
+                out.push(code);
+                i++;
+                continue;
+              }
+              if (i + 2 >= actBuf.length) {
+                while (i < actBuf.length) out.push(actBuf[i++]);
+                break;
+              }
+              const len = actBuf[i + 1] | (actBuf[i + 2] << 8);
+              const payload = actBuf.slice(i + 3, i + 3 + len);
+              if (code === 0x83) {
+                const firstZero = payload.indexOf(0);
+                if (firstZero !== -1) {
+                  const urlBytes = payload.slice(0, firstZero + 1);
+                  const targetBytes = payload.slice(firstZero + 1);
+                  const targetStr = new TextDecoder('latin1').decode(targetBytes).replace(/\0/g, '').trim();
+                  if (!targetStr || targetStr.toLowerCase() === '_self') {
+                    const newTarget = new TextEncoder().encode('_blank\0');
+                    const newLen = urlBytes.length + newTarget.length;
+                    out.push(0x83, newLen & 0xff, (newLen >> 8) & 0xff);
+                    for (const b of urlBytes) out.push(b);
+                    for (const b of newTarget) out.push(b);
+                    i += 3 + len;
+                    continue;
+                  }
+                }
+              }
+              out.push(code, len & 0xff, (len >> 8) & 0xff);
+              for (const b of payload) out.push(b);
+              i += 3 + len;
+            }
+            return new Uint8Array(out);
+          }
+
+          function writeTag(tagCode, tagPayload) {
+            const len = tagPayload.length;
+            if (len < 63) {
+              const hdr = (tagCode << 6) | len;
+              const res = new Uint8Array(2 + len);
+              res[0] = hdr & 0xff;
+              res[1] = (hdr >> 8) & 0xff;
+              res.set(tagPayload, 2);
+              return res;
+            } else {
+              const hdr = (tagCode << 6) | 0x3f;
+              const res = new Uint8Array(6 + len);
+              res[0] = hdr & 0xff;
+              res[1] = (hdr >> 8) & 0xff;
+              res[2] = len & 0xff;
+              res[3] = (len >> 8) & 0xff;
+              res[4] = (len >> 16) & 0xff;
+              res[5] = (len >> 24) & 0xff;
+              res.set(tagPayload, 6);
+              return res;
+            }
+          }
+
+          const tagChunks = [];
+          let lastShowFrameIdx = -1;
+
+          while (pos + 2 <= bodyBytes.length) {
+            const tagHdr = bodyBytes[pos] | (bodyBytes[pos + 1] << 8);
+            const tagCode = tagHdr >> 6;
+            let tagLen = tagHdr & 0x3f;
+            let hdrSize = 2;
+            if (tagLen === 0x3f) {
+              if (pos + 6 > bodyBytes.length) break;
+              tagLen = (bodyBytes[pos + 2] | (bodyBytes[pos + 3] << 8) | (bodyBytes[pos + 4] << 16) | (bodyBytes[pos + 5] << 24)) >>> 0;
+              hdrSize = 6;
+            }
+            if (pos + hdrSize + tagLen > bodyBytes.length) break;
+            let payload = bodyBytes.slice(pos + hdrSize, pos + hdrSize + tagLen);
+            pos += hdrSize + tagLen;
+
+            if (tagCode === 12 && payload.length > 0) {
+              payload = patchActionBytes(payload);
+            } else if (tagCode === 59 && payload.length > 2) {
+              const patchedAct = patchActionBytes(payload.slice(2));
+              const combined = new Uint8Array(2 + patchedAct.length);
+              combined.set(payload.slice(0, 2), 0);
+              combined.set(patchedAct, 2);
+              payload = combined;
+            } else if (tagCode === 34 && payload.length > 5) {
+              const actionOffset = payload[3] | (payload[4] << 8);
+              if (actionOffset > 0 && 3 + actionOffset < payload.length) {
+                const headPart = payload.slice(0, 3 + actionOffset);
+                let condPos = 3 + actionOffset;
+                const condChunks = [];
+                while (condPos + 4 <= payload.length) {
+                  const condSize = payload[condPos] | (payload[condPos + 1] << 8);
+                  const condKey = payload.slice(condPos + 2, condPos + 4);
+                  const endCond = condSize === 0 ? payload.length : Math.min(payload.length, condPos + condSize);
+                  const rawAct = payload.slice(condPos + 4, endCond);
+                  const patchedAct = patchActionBytes(rawAct);
+                  const newCondLen = condSize === 0 ? 0 : (4 + patchedAct.length);
+                  const condBuf = new Uint8Array(4 + patchedAct.length);
+                  condBuf[0] = newCondLen & 0xff;
+                  condBuf[1] = (newCondLen >> 8) & 0xff;
+                  condBuf.set(condKey, 2);
+                  condBuf.set(patchedAct, 4);
+                  condChunks.push(condBuf);
+                  if (condSize === 0) break;
+                  condPos += condSize;
+                }
+                const totalCondLen = condChunks.reduce((s, c) => s + c.length, 0);
+                const rebuilt = new Uint8Array(headPart.length + totalCondLen);
+                rebuilt.set(headPart, 0);
+                let off = headPart.length;
+                for (const c of condChunks) {
+                  rebuilt.set(c, off);
+                  off += c.length;
+                }
+                payload = rebuilt;
+              }
+            }
+
+            if (tagCode === 1) {
+              lastShowFrameIdx = tagChunks.length;
+            }
+            tagChunks.push(writeTag(tagCode, payload));
+            if (tagCode === 0) break;
+          }
+
+          if (injectStop && lastShowFrameIdx !== -1) {
+            const stopTag = writeTag(12, new Uint8Array([0x07, 0x00]));
+            tagChunks.splice(lastShowFrameIdx, 0, stopTag);
+          }
+
+          const headerPrefix = bodyBytes.slice(0, rectBytes + 4);
+          const totalBodyLen = headerPrefix.length + tagChunks.reduce((s, c) => s + c.length, 0);
+          const outSwf = new Uint8Array(8 + totalBodyLen);
+          outSwf[0] = 0x46;
+          outSwf[1] = 0x57;
+          outSwf[2] = 0x53;
+          outSwf[3] = version;
+          const fileLen = outSwf.length;
+          outSwf[4] = fileLen & 0xff;
+          outSwf[5] = (fileLen >> 8) & 0xff;
+          outSwf[6] = (fileLen >> 16) & 0xff;
+          outSwf[7] = (fileLen >> 24) & 0xff;
+          outSwf.set(headerPrefix, 8);
+          let writeOff = 8 + headerPrefix.length;
+          for (const chunk of tagChunks) {
+            outSwf.set(chunk, writeOff);
+            writeOff += chunk.length;
+          }
+          return outSwf.buffer;
+        } catch (err) {
+          console.warn('SWF patch skipped:', err);
+          return arrayBuffer;
+        }
+      }
+
+      window.__patchSwfForStudio = patchSwfForStudio;
+      window.__injectSwfStopAction = (buf) => patchSwfForStudio(buf, true);
+
+      function applyAudioVolume() {
+        const effectiveVol = bridge.isMuted ? 0 : bridge.volume;
+        if (appState.rufflePlayer) {
+          try {
+            appState.rufflePlayer.volume = effectiveVol;
+          } catch (e) {}
+        }
+      }
+
+      function parseSwfDimensions(arrayBuffer) {
+        try {
+          const raw = new Uint8Array(arrayBuffer);
+          if (raw.length < 21) return null;
+          const sig = String.fromCharCode(raw[0], raw[1], raw[2]);
+          if (sig !== 'FWS') return null;
+          const body = raw.slice(8);
+          const nbits = body[0] >> 3;
+          let bitPos = 5;
+          function readSignedBits(n) {
+            let val = 0;
+            for (let i = 0; i < n; i++) {
+              const byteIdx = (bitPos + i) >> 3;
+              const bitIdx = 7 - ((bitPos + i) & 7);
+              val = (val << 1) | ((body[byteIdx] >> bitIdx) & 1);
+            }
+            bitPos += n;
+            if (val & (1 << (n - 1))) {
+              val -= 1 << n;
+            }
+            return val;
+          }
+          const xmin = readSignedBits(nbits);
+          const xmax = readSignedBits(nbits);
+          const ymin = readSignedBits(nbits);
+          const ymax = readSignedBits(nbits);
+          const w = Math.round((xmax - xmin) / 20);
+          const h = Math.round((ymax - ymin) / 20);
+          if (w > 0 && h > 0) return { width: w, height: h };
+        } catch (e) {}
+        return null;
+      }
+
+      function updateSwfStageSizing() {
+        if (swfStage.classList.contains('hidden') || !appState.rufflePlayer) return;
+        const meta = appState.currentSwfMeta;
+        const stageW = swfStage.clientWidth || 800;
+        const stageH = swfStage.clientHeight || 600;
+
+        if (!meta || !meta.width || !meta.height) {
+          appState.rufflePlayer.style.width = '100%';
+          appState.rufflePlayer.style.height = '100%';
+          appState.rufflePlayer.style.aspectRatio = '';
+          swfStage.classList.add('items-center', 'justify-center');
+          swfStage.classList.remove('items-start');
+          return;
+        }
+
+        const isTall = meta.height > 620 || meta.height > meta.width * 1.05;
+        if (isTall) {
+          const targetW = Math.max(320, stageW - 12);
+          const targetH = Math.round(targetW * (meta.height / meta.width));
+          appState.rufflePlayer.style.width = `${targetW}px`;
+          appState.rufflePlayer.style.height = `${targetH}px`;
+          appState.rufflePlayer.style.aspectRatio = `${meta.width} / ${meta.height}`;
+          swfStage.classList.remove('items-center');
+          swfStage.classList.add('items-start', 'justify-center');
+        } else {
+          const scale = Math.min(stageW / meta.width, stageH / meta.height);
+          const targetW = Math.round(meta.width * scale);
+          const targetH = Math.round(meta.height * scale);
+          appState.rufflePlayer.style.width = `${targetW}px`;
+          appState.rufflePlayer.style.height = `${targetH}px`;
+          appState.rufflePlayer.style.aspectRatio = `${meta.width} / ${meta.height}`;
+          swfStage.classList.add('items-center', 'justify-center');
+          swfStage.classList.remove('items-start');
+        }
+      }
+
+      if (typeof ResizeObserver !== 'undefined') {
+        const ro = new ResizeObserver(() => updateSwfStageSizing());
+        ro.observe(swfStage);
+      }
+      window.addEventListener('resize', updateSwfStageSizing);
+
+      window.addEventListener('message', (e) => {
+        if (!e || !e.data || e.data.type !== 'FLASH_STUDIO_NAV') return;
+        setTimeout(() => handleNavigationRequest(e.data.url, e.data.target || '_self'), 0);
+      });
+
       function handleNavigationRequest(rawUrl, target) {
         if (!rawUrl) return false;
         const trimmed = String(rawUrl).trim();
@@ -263,7 +759,6 @@
           return true;
         }
 
-        // Redirect .mpg/.mpeg links directly to .mp4 so .mpg files are bypassed in favor of .mp4
         let candidateUrl = trimmed;
         const isMpgLink = /\.(mpg|mpeg)(\?|#|$)/i.test(trimmed);
         if (isMpgLink) {
@@ -279,7 +774,6 @@
           return true;
         }
 
-        // Fallback to direct relative fetch from the hosted site directory if not pre-indexed
         const cleanRel = bridge.normalizePath(candidateUrl);
         if (cleanRel) {
           const fallbackEntry = addIndexedFile(cleanRel, null);
@@ -335,7 +829,6 @@
             return;
           }
 
-          // Tear down any previous player cleanly on a fresh frame so its WASM closures are never re-entered
           if (appState.rufflePlayer) {
             try {
               appState.rufflePlayer.remove();
@@ -397,7 +890,6 @@
         const doc = parser.parseFromString(htmlText, 'text/html');
         const htmlDir = entry.path.includes('/') ? entry.path.slice(0, entry.path.lastIndexOf('/')) : '';
 
-        // Check if this HTML page is a pure SWF wrapper vs. a hybrid page (with extra links/text/videos below the SWF)
         const embedEl = doc.querySelector('embed[src], object[data], param[name="movie" i][value]');
         if (embedEl) {
           const rawSwf = embedEl.getAttribute('src') || embedEl.getAttribute('data') || embedEl.getAttribute('value') || '';
@@ -412,7 +904,6 @@
           }
           const extraText = bodyClone ? bodyClone.textContent.replace(/\s+/g, ' ').trim() : '';
 
-          // Pure wrapper HTML -> play its embedded SWF directly on the Ruffle stage
           if (swfEntry && !hasMediaLinks && extraText.length < 120) {
             await loadSwfEntry(swfEntry);
             return;
@@ -432,7 +923,6 @@
         if (htmlUrlDisplay) htmlUrlDisplay.textContent = entry.path;
         if (swfMetaEl) swfMetaEl.textContent = 'HTML Document';
 
-        // Rewrite relative image/CSS assets to blob URLs so offline CD pages render with their graphics
         const assetNodes = doc.querySelectorAll('img[src], link[href], body[background], td[background], table[background]');
         for (const node of assetNodes) {
           const attr = node.hasAttribute('src') ? 'src' : (node.hasAttribute('href') ? 'href' : 'background');
@@ -449,7 +939,6 @@
           }
         }
 
-        // Replace embedded SWF objects inside hybrid HTML pages with Ruffle player embeds using blob URLs
         const swfEmbeds = doc.querySelectorAll('object, embed');
         for (const el of swfEmbeds) {
           if (el.tagName.toLowerCase() === 'embed' && el.closest('object')) continue;
@@ -474,7 +963,6 @@
           }
         }
 
-        // Inject Ruffle + link interceptor script into the iframe document
         const helperScript = doc.createElement('script');
         helperScript.textContent = `
           window.RufflePlayer = window.RufflePlayer || {};
@@ -630,11 +1118,9 @@
         return entry;
       }
 
-      // Automatically discover and index files from the hosted CD directory (or manifest.json if present)
       async function autoLoadHostedCdFolder() {
         const candidateEntries = [];
 
-        // 1. Check for optional manifest.json listing all files in the CD folder
         try {
           const manifestResp = await fetch('./manifest.json', { cache: 'no-store' });
           if (manifestResp.ok) {
@@ -651,7 +1137,6 @@
           }
         } catch (e) {}
 
-        // 2. Also probe common CD entry files directly so it works even without manifest.json
         const commonCandidates = [
           'index.swf',
           'index.html',
@@ -675,7 +1160,7 @@
         const playables = candidateEntries.filter((e) => e.isSwf || e.isHtml);
         if (playables.length === 0) {
           if (autoLoadStatus) {
-            autoLoadStatus.textContent = 'Place your CD files (index.swf / index.html / manifest.json) next to this HTML file.';
+            autoLoadStatus.textContent = 'Place your CD files (index.swf / index.html / manifest.json) next to player.html.';
           }
           return;
         }
@@ -692,7 +1177,6 @@
         await openEntry(preferred, true);
       }
 
-      // Wire up UI controls
       function onClickById(id, handler) {
         const el = document.getElementById(id);
         if (el) el.addEventListener('click', handler);
@@ -772,12 +1256,10 @@
         });
       }
 
-      // Unlock Web Audio on first user pointer/key gesture
       ['pointerdown', 'keydown'].forEach((evt) => {
         window.addEventListener(evt, () => bridge.unlockAudio(), { passive: true });
       });
 
-      // Automatically load CD content from the hosted folder on startup
       if (document.readyState === 'loading') {
         window.addEventListener('DOMContentLoaded', () => autoLoadHostedCdFolder(), { once: true });
       } else {

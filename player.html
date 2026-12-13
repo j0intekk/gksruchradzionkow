@@ -333,14 +333,14 @@
         return origAnchorClick.apply(this, arguments);
       };
     })();
-
-    // Configure Ruffle before its script loads (visible unmute overlay so browser audio unlocks cleanly)
+    // Configure Ruffle before its script loads (hide orange banner/splash/unmute overlay)
     window.RufflePlayer = window.RufflePlayer || {};
     window.RufflePlayer.config = {
       publicPath: 'https://unpkg.com/@ruffle-rs/ruffle/',
       polyfills: false,
       autoplay: 'on',
-      unmuteOverlay: 'visible',
+      unmuteOverlay: 'hidden',
+      splashScreen: false,
       letterbox: 'on',
       allowScriptAccess: true,
       openUrlMode: 'allow',
@@ -383,6 +383,20 @@
       <!-- Dedicated Native Video Stage Container -->
       <div id="video-stage" class="w-full h-full hidden flex-col items-center justify-center bg-[#090b10] text-slate-200">
         <div id="video-stage-content" class="h-full flex flex-col items-center justify-center p-3 text-center overflow-hidden mx-auto"></div>
+      </div>
+
+      <!-- Subtle Floating Navigation Controls (Back / Forward / Home) -->
+      <div id="floating-nav" class="fixed bottom-4 left-4 z-50 flex items-center gap-1.5 px-2 py-1.5 rounded-full bg-slate-900/80 hover:bg-slate-900/95 backdrop-blur-md border border-slate-700/70 shadow-lg opacity-65 hover:opacity-100 transition-opacity duration-200">
+        <button id="btn-back" title="Go Back" disabled class="w-8 h-8 rounded-full flex items-center justify-center text-slate-200 hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" /></svg>
+        </button>
+        <button id="btn-forward" title="Go Forward" disabled class="w-8 h-8 rounded-full flex items-center justify-center text-slate-200 hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" /></svg>
+        </button>
+        <div class="w-px h-4 bg-slate-700/80 mx-0.5"></div>
+        <button id="btn-home" title="Main Menu" disabled class="w-8 h-8 rounded-full flex items-center justify-center text-slate-200 hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z" /></svg>
+        </button>
       </div>
 
       <!-- Non-blocking Toast Banner -->
@@ -843,6 +857,61 @@
         return entry.blob;
       }
 
+      // Decode legacy Polish CD-ROM HTML bytes (UTF-8, Windows-1250, or ISO-8859-2)
+      function decodePolishHtmlBytes(arrayBuffer) {
+        const bytes = new Uint8Array(arrayBuffer);
+        // Sniff meta charset first if ISO-8859-2 or Windows-1250 is explicitly declared
+        const asciiHead = new TextDecoder('latin1').decode(bytes.slice(0, 2048)).toLowerCase();
+        const prefersIso2 = /charset\s*=\s*["']?\s*iso-8859-2/.test(asciiHead);
+        const prefersWin1250 = /charset\s*=\s*["']?\s*(windows-1250|cp1250)/.test(asciiHead);
+
+        try {
+          return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        } catch (e) {}
+
+        const order = prefersIso2 ? ['iso-8859-2', 'windows-1250'] : ['windows-1250', 'iso-8859-2'];
+        if (prefersWin1250) {
+          order[0] = 'windows-1250';
+          order[1] = 'iso-8859-2';
+        }
+        for (const enc of order) {
+          try {
+            return new TextDecoder(enc).decode(bytes);
+          } catch (e) {}
+        }
+        return new TextDecoder('latin1').decode(bytes);
+      }
+
+      // Hide Ruffle's orange top banner / unmute overlay inside its shadowRoot if rendered
+      function suppressRuffleBanner(playerEl) {
+        if (!playerEl) return;
+        const applyHide = () => {
+          const sr = playerEl.shadowRoot;
+          if (!sr) return;
+          if (!sr.getElementById('studio-hide-ruffle-ui')) {
+            const st = document.createElement('style');
+            st.id = 'studio-hide-ruffle-ui';
+            st.textContent = `
+              #unmute-overlay,
+              .unmute-overlay,
+              #message-overlay,
+              #panic-overlay,
+              .warning-banner,
+              [class*="banner"],
+              [id*="banner"] {
+                display: none !important;
+                opacity: 0 !important;
+                pointer-events: none !important;
+              }
+            `;
+            sr.appendChild(st);
+          }
+        };
+        applyHide();
+        setTimeout(applyHide, 50);
+        setTimeout(applyHide, 300);
+      }
+
       async function loadSwfEntry(entry) {
         bridge.unlockAudio();
         welcomeScreen.classList.add('hidden');
@@ -880,6 +949,7 @@
           swfStage.innerHTML = '';
           swfStage.appendChild(player);
           appState.rufflePlayer = player;
+          suppressRuffleBanner(player);
 
           player.addEventListener('loadedmetadata', () => {
             const m = player.metadata;
@@ -913,6 +983,7 @@
             url: virtualUrl,
             base: baseDir
           });
+          suppressRuffleBanner(appState.rufflePlayer);
           applyAudioVolume();
         } catch (err) {
           console.error('SWF load failed:', err);
@@ -923,10 +994,19 @@
 
       async function loadHtmlEntry(entry) {
         const htmlBlob = await fetchEntryBlob(entry);
-        const htmlText = await htmlBlob.text();
+        const htmlBuf = await htmlBlob.arrayBuffer();
+        const htmlText = decodePolishHtmlBytes(htmlBuf);
         const parser = new DOMParser();
         const doc = parser.parseFromString(htmlText, 'text/html');
         const htmlDir = entry.path.includes('/') ? entry.path.slice(0, entry.path.lastIndexOf('/')) : '';
+
+        // Normalize charset meta tags to UTF-8 so srcdoc renders all Polish characters properly
+        doc.querySelectorAll('meta[charset], meta[http-equiv="Content-Type" i]').forEach((m) => m.remove());
+        const utf8Meta = doc.createElement('meta');
+        utf8Meta.setAttribute('charset', 'UTF-8');
+        if (doc.head) {
+          doc.head.insertBefore(utf8Meta, doc.head.firstChild);
+        }
 
         const embedEl = doc.querySelector('embed[src], object[data], param[name="movie" i][value]');
         if (embedEl) {
@@ -1012,7 +1092,29 @@
         const helperScript = doc.createElement('script');
         helperScript.textContent = `
           window.RufflePlayer = window.RufflePlayer || {};
-          window.RufflePlayer.config = { publicPath: 'https://unpkg.com/@ruffle-rs/ruffle/', autoplay: 'on', unmuteOverlay: 'visible', openUrlMode: 'allow' };
+          window.RufflePlayer.config = {
+            publicPath: 'https://unpkg.com/@ruffle-rs/ruffle/',
+            autoplay: 'on',
+            unmuteOverlay: 'hidden',
+            splashScreen: false,
+            openUrlMode: 'allow',
+            warnOnUnsupportedContent: false
+          };
+          (function hideEmbeddedRuffleBanners() {
+            function patchAll() {
+              document.querySelectorAll('ruffle-player, ruffle-embed, ruffle-object').forEach(function(el) {
+                var sr = el.shadowRoot;
+                if (sr && !sr.getElementById('studio-hide-ruffle-ui')) {
+                  var st = document.createElement('style');
+                  st.id = 'studio-hide-ruffle-ui';
+                  st.textContent = '#unmute-overlay, .unmute-overlay, #message-overlay, #panic-overlay, .warning-banner, [class*="banner"], [id*="banner"] { display: none !important; opacity: 0 !important; pointer-events: none !important; }';
+                  sr.appendChild(st);
+                }
+              });
+            }
+            new MutationObserver(patchAll).observe(document.documentElement, { childList: true, subtree: true });
+            setInterval(patchAll, 250);
+          })();
           window.open = function(u) { if (u) window.parent.postMessage({ type: 'FLASH_STUDIO_NAV', url: u, target: '_blank' }, '*'); return window; };
           document.addEventListener('click', function(ev) {
             var a = ev.target && ev.target.closest ? ev.target.closest('a[href], area[href]') : null;

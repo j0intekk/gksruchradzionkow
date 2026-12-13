@@ -1,0 +1,156 @@
+<HEAD>
+
+<!-- STYL HIPER£¥CZY -->
+<style>
+A:link    { text-decoration: bold; color: #FF0000; }
+A:visited { text-decoration: bold; color: #FF0000; }
+A:active  { text-decoration: bold; color: #000000; }
+A:hover   { text-decoration: bold; color: #000000; }
+</style> 
+
+<!-- SKRYP WYŒWIETLAJ¥CY RÓ¯NAE RYSUNKI PO NAJECHANIU MYSZK¥ -->
+
+<script language="JavaScript"> 
+<!-- ukrycie skryptu przed starymi przegl¹darkami
+nazwaPrzegl = navigator.appName;
+werPrzegl = parseInt(navigator.appVersion);
+if (nazwaPrzegl == "Netscape" && werPrzegl >= 3) version = "n3"; 
+else if (nazwaPrzegl == "Microsoft Internet Explorer" && werPrzegl >= 4) version = "n3";
+else version = "n2";
+if (version == "n3")
+{ 
+home = new Image();
+home.src = "pasek/home.jpg";
+home_on = new Image();
+home_on.src = "pasek/home1.jpg";
+
+a = new Image();
+a.src = "pasek/aktualnosci.jpg";
+a_on = new Image();
+a_on.src = "pasek/aktualnosci1.jpg";
+
+p = new Image();
+p.src = "pasek/premiership.jpg";
+p_on = new Image();
+p_on.src = "pasek/premiership1.jpg";
+
+dv = new Image();
+dv.src = "pasek/divisionone.jpg";
+dv_on = new Image();
+dv_on.src = "pasek/divisionone1.jpg";
+
+arch = new Image();
+arch.src = "pasek/archiwum.jpg";
+arch_on = new Image();
+arch_on.src = "pasek/archiwum1.jpg";
+
+pa = new Image();
+pa.src = "pasek/pucharanglii.jpg";
+pa_on = new Image();
+pa_on.src = "pasek/pucharanglii1.jpg";
+
+pl = new Image();
+pl.src = "pasek/pucharligi.jpg";
+pl_on = new Image();
+pl_on.src = "pasek/pucharligi1.jpg";
+
+toto = new Image();
+toto.src = "pasek/toto.jpg";
+toto_on = new Image();
+toto_on.src = "pasek/toto1.jpg";
+
+z = new Image();
+z.src = "pasek/zaklady.jpg";
+z_on = new Image();
+z_on.src = "pasek/zaklady1.jpg";
+
+k = new Image();
+k.src = "pasek/kluby.jpg";
+k_on = new Image();
+k_on.src = "pasek/kluby1.jpg";
+
+kon = new Image();
+kon.src = "pasek/kontakt.jpg";
+kon_on = new Image();
+kon_on.src = "pasek/kontakt1.jpg";
+
+sys = new Image();
+sys.src = "pasek/systemygry.jpg";
+sys_on = new Image();
+sys_on.src = "pasek/systemygry1.jpg";
+
+linki = new Image();
+linki.src = "pasek/linki.jpg";
+linki_on = new Image();
+linki_on.src = "pasek/linki1.jpg";
+
+}
+function img_on(imgName)
+{
+if (version == "n3")
+{
+imgOn = eval(imgName + "_on.src");
+document [imgName].src = imgOn;
+}
+}
+function img_out(imgName)
+{
+if (version == "n3")
+{
+imgOut = eval(imgName + ".src");
+document [imgName].src = imgOut;
+}
+}
+// koniec ukrywania skryptu przed starymi przegl¹darkami -->
+</script>
+</HEAD>
+<BGSOUND SRC="pasek.mid">
+<body bgcolor="#FFFFFF">
+
+
+
+<!-- PASEK ZADAÑ -->
+
+<P>
+<A HREF="../index.html" TARGET="_top" onMouseOver="img_on('home'); return true" onMouseOut="img_out('home'); return true">
+<IMG SRC="pasek/home.jpg" NAME="home" BORDER="0" ALT="Strona g³ówna"></A><BR>
+
+<A HREF="!!!aktualnosci.html" TARGET="okno" onMouseOver="img_on('a'); return true" onMouseOut="img_out('a'); return true">
+<IMG SRC="pasek/aktualnosci.jpg" NAME="a" BORDER="0" ALT="Aktualnoœci"></A><BR>
+
+<A HREF="premier.html" TARGET="okno" onMouseOver="img_on('p'); return true" onMouseOut="img_out('p'); return true">
+<IMG SRC="pasek/premiership.jpg" NAME="p" BORDER="0" ALT="Premiership"></A><BR>
+
+<A HREF="division.html" TARGET="okno" onMouseOver="img_on('dv'); return true" onMouseOut="img_out('dv'); return true">
+<IMG SRC="pasek/divisionone.jpg" NAME="dv" BORDER="0" ALT="Division One"></A><BR>
+
+<A HREF="archiwum.html" TARGET="okno" onMouseOver="img_on('arch'); return true" onMouseOut="img_out('arch'); return true">
+<IMG SRC="pasek/archiwum.jpg" NAME="arch" BORDER="0" ALT="Archiwum"></A><BR>
+
+<A HREF="pucharanglii.html" TARGET="okno" onMouseOver="img_on('pa'); return true" onMouseOut="img_out('pa'); return true">
+<IMG SRC="pasek/pucharanglii.jpg" NAME="pa" BORDER="0" ALT="Puchar Anglii"></A><BR>
+
+<A HREF="pucharligi.html" TARGET="okno" onMouseOver="img_on('pl'); return true" onMouseOut="img_out('pl'); return true">
+<IMG SRC="pasek/pucharligi.jpg" NAME="pl" BORDER="0" ALT="Puchar Ligi"></A><BR>
+
+<A HREF="toto.html" TARGET="okno" onMouseOver="img_on('toto'); return true" onMouseOut="img_out('toto'); return true">
+<IMG SRC="pasek/toto.jpg" NAME="toto" BORDER="0" ALT="Totolotek"></A><BR>
+
+<A HREF="zaklady.html" TARGET="okno" onMouseOver="img_on('z'); return true" onMouseOut="img_out('z'); return true">
+<IMG SRC="pasek/zaklady.jpg" NAME="z" BORDER="0" ALT="Prywatne zak³ady"></A><BR>
+
+<A HREF="kluby.html" TARGET="okno" onMouseOver="img_on('k'); return true" onMouseOut="img_out('k'); return true">
+<IMG SRC="pasek/kluby.jpg" NAME="k" BORDER="0" ALT="Kluby"></A><BR>
+
+<A HREF="kontakt.html" TARGET="okno" onMouseOver="img_on('kon'); return true" onMouseOut="img_out('kon'); return true">
+<IMG SRC="pasek/kontakt.jpg" NAME="kon" BORDER="0" ALT="Kontakt"></A><BR>
+
+<A HREF="systemygry.html" TARGET="okno" onMouseOver="img_on('sys'); return true" onMouseOut="img_out('sys'); return true">
+<IMG SRC="pasek/systemygry.jpg" NAME="sys" BORDER="0" ALT="Systemy gry"></A><BR>
+
+<A HREF="linki.html" TARGET="okno" onMouseOver="img_on('linki'); return true" onMouseOut="img_out('linki'); return true">
+<IMG SRC="pasek/linki.jpg" NAME="linki" BORDER="0" ALT="Linki"></A><BR>
+
+</P>
+
+ 

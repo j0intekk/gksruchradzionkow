@@ -1,0 +1,50 @@
+Iloœæ rozwi¹zañ: 40           
+
+Pozycja: 
+1  2  3  4  5
+-------------
+X  X  1  1  1
+2  X  1  1  1
+X  2  1  1  1
+2  2  1  1  1
+X  1  X  1  1
+2  1  X  1  1
+1  X  X  1  1
+1  2  X  1  1
+X  1  2  1  1
+2  1  2  1  1
+1  X  2  1  1
+1  2  2  1  1
+X  1  1  X  1
+2  1  1  X  1
+1  X  1  X  1
+1  2  1  X  1
+1  1  X  X  1
+1  1  2  X  1
+X  1  1  2  1
+2  1  1  2  1
+1  X  1  2  1
+1  2  1  2  1
+1  1  X  2  1
+1  1  2  2  1
+X  1  1  1  X
+2  1  1  1  X
+1  X  1  1  X
+1  2  1  1  X
+1  1  X  1  X
+1  1  2  1  X
+1  1  1  X  X
+1  1  1  2  X
+X  1  1  1  2
+2  1  1  1  2
+1  X  1  1  2
+1  2  1  1  2
+1  1  X  1  2
+1  1  2  1  2
+1  1  1  X  2
+1  1  1  2  2
+
+Ten system pozwala osi¹gn¹æ piêæ trafieñ, pod warunkiem trafnego wytypowania na pewno trzech
+pozycji z piêciu. Nie ma znaczenia które to bêd¹ pozycje.  
+Ze wzglêdu na du¿¹ iloœæ zak³adów (40) w stosunku do ma³ej iloœci pozycji (5) 
+jest to system ma³o efektywny. Proponujê sprawdziæ inne systemy.

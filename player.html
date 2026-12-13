@@ -424,8 +424,7 @@
         history: [],
         historyIndex: -1,
         currentSwfMeta: null,
-        firstPageNaturalWidth: null,
-        firstPageRenderedWidth: null
+        firstPageAspectRatio: null // width / height of the first page
       };
 
       const welcomeScreen = document.getElementById('welcome-screen');
@@ -724,28 +723,24 @@
         return null;
       }
 
-      function getReferencePageWidth(stageW) {
-        if (appState.firstPageRenderedWidth && appState.firstPageRenderedWidth > 0) {
-          return Math.min(stageW, appState.firstPageRenderedWidth);
-        }
-        return Math.min(stageW, Math.max(960, Math.round(stageW * 0.78)));
+      function getReferencePageWidth(stageW, stageH) {
+        const w = stageW || swfStage.clientWidth || htmlStage.clientWidth || window.innerWidth || 960;
+        const h = stageH || swfStage.clientHeight || htmlStage.clientHeight || window.innerHeight || 720;
+        // Simulate the width the first page would have when fitting max browser height (h) without overflowing width (w)
+        const ratio = appState.firstPageAspectRatio || (4 / 3);
+        return Math.max(240, Math.min(w, Math.round(h * ratio)));
       }
 
-      function setReferenceWidthFromNatural(naturalW) {
-        if (!appState.firstPageNaturalWidth && naturalW && naturalW > 0) {
-          const stageW = swfStage.clientWidth || htmlStage.clientWidth || window.innerWidth || naturalW;
-          const stageH = swfStage.clientHeight || htmlStage.clientHeight || window.innerHeight || 720;
-          // Scale up small 2000-era CD dimensions (like 640px or 760px) so they fill ~85% of screen height comfortably
-          const comfortW = Math.min(Math.round(stageW * 0.85), Math.round(stageH * 1.15));
-          const targetNatural = Math.max(naturalW, comfortW);
-          appState.firstPageNaturalWidth = targetNatural;
-          appState.firstPageRenderedWidth = Math.min(stageW, targetNatural);
+      function registerFirstPageDimensions(naturalW, naturalH) {
+        if (!appState.firstPageAspectRatio && naturalW > 0 && naturalH > 0) {
+          appState.firstPageAspectRatio = naturalW / naturalH;
         }
       }
 
       function updateHtmlStageSizing() {
         const stageW = htmlStage.clientWidth || swfStage.clientWidth || window.innerWidth || 960;
-        const targetW = getReferencePageWidth(stageW);
+        const stageH = htmlStage.clientHeight || swfStage.clientHeight || window.innerHeight || 720;
+        const targetW = getReferencePageWidth(stageW, stageH);
         if (htmlFrameShell) {
           htmlFrameShell.style.width = `${targetW}px`;
           htmlFrameShell.style.maxWidth = '100%';
@@ -760,24 +755,24 @@
         updateHtmlStageSizing();
         if (swfStage.classList.contains('hidden') || !appState.rufflePlayer) return;
         const meta = appState.currentSwfMeta;
-        const stageW = swfStage.clientWidth || 780;
-        const stageH = swfStage.clientHeight || 600;
+        const stageW = swfStage.clientWidth || window.innerWidth || 780;
+        const stageH = swfStage.clientHeight || window.innerHeight || 600;
 
         if (!meta || !meta.width || !meta.height) {
-          const fallbackW = getReferencePageWidth(stageW);
+          const fallbackW = getReferencePageWidth(stageW, stageH);
           appState.rufflePlayer.style.width = `${fallbackW}px`;
-          appState.rufflePlayer.style.height = '100%';
+          appState.rufflePlayer.style.height = `${stageH}px`;
           appState.rufflePlayer.style.aspectRatio = '';
           swfStage.classList.add('items-center', 'justify-center');
           swfStage.classList.remove('items-start');
           return;
         }
 
-        // First page establishes the reference width (its natural CD width, capped to viewport);
-        // every subsequent page scales proportionally to match that exact width
-        setReferenceWidthFromNatural(meta.width);
+        // Record the first page's aspect ratio; on the first page, targetW = min(stageW, stageH * (w/h)),
+        // which fills the exact max browser height! On all later pages, targetW uses that same simulated width.
+        registerFirstPageDimensions(meta.width, meta.height);
 
-        const targetW = getReferencePageWidth(stageW);
+        const targetW = getReferencePageWidth(stageW, stageH);
         const targetH = Math.round(targetW * (meta.height / meta.width));
         appState.rufflePlayer.style.width = `${targetW}px`;
         appState.rufflePlayer.style.height = `${targetH}px`;
@@ -794,10 +789,6 @@
 
       if (typeof ResizeObserver !== 'undefined') {
         const ro = new ResizeObserver(() => {
-          if (appState.firstPageNaturalWidth) {
-            const stageW = swfStage.clientWidth || htmlStage.clientWidth || window.innerWidth || appState.firstPageNaturalWidth;
-            appState.firstPageRenderedWidth = Math.min(stageW, appState.firstPageNaturalWidth);
-          }
           updateSwfStageSizing();
         });
         ro.observe(swfStage);
@@ -1044,14 +1035,14 @@
         swfStage.classList.remove('flex');
         videoStage.classList.add('hidden');
         videoStage.classList.remove('flex');
-        htmlStage.classList.remove('hidden');
-        htmlStage.classList.add('flex');
-
-        // Detect natural width of the HTML page (from table/embed width or default 760px CD layout)
-        if (!appState.firstPageNaturalWidth) {
+        // Detect natural dimensions of the HTML page if it happens to be the first page
+        if (!appState.firstPageAspectRatio) {
           const sizedEl = doc.querySelector('table[width], embed[width], object[width]');
           const rawW = sizedEl ? parseInt(sizedEl.getAttribute('width'), 10) : NaN;
-          setReferenceWidthFromNatural(!isNaN(rawW) && rawW > 200 ? rawW : 760);
+          const rawH = sizedEl ? parseInt(sizedEl.getAttribute('height'), 10) : NaN;
+          const natW = !isNaN(rawW) && rawW > 200 ? rawW : 760;
+          const natH = !isNaN(rawH) && rawH > 200 ? rawH : 570;
+          registerFirstPageDimensions(natW, natH);
         }
         updateHtmlStageSizing();
 

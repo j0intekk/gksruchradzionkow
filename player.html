@@ -366,7 +366,7 @@
 
       <!-- Integrated Sandboxed HTML Viewer Container (matched to first page's rendered width) -->
       <div id="html-stage" class="w-full h-full hidden flex-col items-center justify-start bg-[#090b10] overflow-y-auto overflow-x-hidden">
-        <div id="html-frame-shell" class="w-full flex-1 flex flex-col bg-white overflow-hidden">
+        <div id="html-frame-shell" class="flex-1 flex flex-col bg-white overflow-hidden mx-auto">
           <div class="bg-slate-900 text-slate-200 px-3 py-1.5 hidden items-center justify-between text-xs border-b border-slate-800 shrink-0">
             <div class="flex items-center gap-2 truncate">
               <span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 font-semibold text-[10px]">HTML VIEW</span>
@@ -382,7 +382,7 @@
 
       <!-- Dedicated Native Video Stage Container -->
       <div id="video-stage" class="w-full h-full hidden flex-col items-center justify-center bg-[#090b10] text-slate-200">
-        <div id="video-stage-content" class="w-full h-full flex flex-col items-center justify-center p-3 text-center overflow-hidden"></div>
+        <div id="video-stage-content" class="h-full flex flex-col items-center justify-center p-3 text-center overflow-hidden mx-auto"></div>
       </div>
 
       <!-- Non-blocking Toast Banner -->
@@ -709,22 +709,35 @@
         if (appState.firstPageRenderedWidth && appState.firstPageRenderedWidth > 0) {
           return Math.min(stageW, appState.firstPageRenderedWidth);
         }
-        return stageW;
+        return Math.min(stageW, 780);
+      }
+
+      function setReferenceWidthFromNatural(naturalW) {
+        if (!appState.firstPageNaturalWidth && naturalW && naturalW > 0) {
+          appState.firstPageNaturalWidth = naturalW;
+          const stageW = swfStage.clientWidth || htmlStage.clientWidth || window.innerWidth || naturalW;
+          appState.firstPageRenderedWidth = Math.min(stageW, naturalW);
+        }
       }
 
       function updateHtmlStageSizing() {
-        if (!htmlFrameShell) return;
-        const stageW = htmlStage.clientWidth || swfStage.clientWidth || window.innerWidth || 800;
+        const stageW = htmlStage.clientWidth || swfStage.clientWidth || window.innerWidth || 780;
         const targetW = getReferencePageWidth(stageW);
-        htmlFrameShell.style.width = `${targetW}px`;
-        htmlFrameShell.style.maxWidth = '100%';
+        if (htmlFrameShell) {
+          htmlFrameShell.style.width = `${targetW}px`;
+          htmlFrameShell.style.maxWidth = '100%';
+        }
+        if (videoStageContent) {
+          videoStageContent.style.width = `${targetW}px`;
+          videoStageContent.style.maxWidth = '100%';
+        }
       }
 
       function updateSwfStageSizing() {
         updateHtmlStageSizing();
         if (swfStage.classList.contains('hidden') || !appState.rufflePlayer) return;
         const meta = appState.currentSwfMeta;
-        const stageW = swfStage.clientWidth || 800;
+        const stageW = swfStage.clientWidth || 780;
         const stageH = swfStage.clientHeight || 600;
 
         if (!meta || !meta.width || !meta.height) {
@@ -737,12 +750,9 @@
           return;
         }
 
-        // First page establishes the reference width; every subsequent page matches that width while preserving proportions
-        if (!appState.firstPageNaturalWidth) {
-          appState.firstPageNaturalWidth = meta.width;
-          const initialScale = Math.min(stageW / meta.width, stageH / meta.height);
-          appState.firstPageRenderedWidth = Math.round(meta.width * initialScale);
-        }
+        // First page establishes the reference width (its natural CD width, capped to viewport);
+        // every subsequent page scales proportionally to match that exact width
+        setReferenceWidthFromNatural(meta.width);
 
         const targetW = getReferencePageWidth(stageW);
         const targetH = Math.round(targetW * (meta.height / meta.width));
@@ -761,18 +771,14 @@
 
       if (typeof ResizeObserver !== 'undefined') {
         const ro = new ResizeObserver(() => {
-          if (appState.firstPageNaturalWidth && appState.homeEntry && appState.activeEntry === appState.homeEntry) {
-            const stageW = swfStage.clientWidth || 800;
-            const stageH = swfStage.clientHeight || 600;
-            const meta = appState.currentSwfMeta;
-            if (meta && meta.width && meta.height) {
-              const s = Math.min(stageW / meta.width, stageH / meta.height);
-              appState.firstPageRenderedWidth = Math.round(meta.width * s);
-            }
+          if (appState.firstPageNaturalWidth) {
+            const stageW = swfStage.clientWidth || htmlStage.clientWidth || window.innerWidth || appState.firstPageNaturalWidth;
+            appState.firstPageRenderedWidth = Math.min(stageW, appState.firstPageNaturalWidth);
           }
           updateSwfStageSizing();
         });
         ro.observe(swfStage);
+        ro.observe(htmlStage);
       }
       window.addEventListener('resize', updateSwfStageSizing);
 
@@ -949,6 +955,13 @@
         videoStage.classList.remove('flex');
         htmlStage.classList.remove('hidden');
         htmlStage.classList.add('flex');
+
+        // Detect natural width of the HTML page (from table/embed width or default 760px CD layout)
+        if (!appState.firstPageNaturalWidth) {
+          const sizedEl = doc.querySelector('table[width], embed[width], object[width]');
+          const rawW = sizedEl ? parseInt(sizedEl.getAttribute('width'), 10) : NaN;
+          setReferenceWidthFromNatural(!isNaN(rawW) && rawW > 200 ? rawW : 760);
+        }
         updateHtmlStageSizing();
 
         if (modeBadge) modeBadge.textContent = 'HTML';
@@ -1029,6 +1042,7 @@
         htmlStage.classList.remove('flex');
         videoStage.classList.remove('hidden');
         videoStage.classList.add('flex');
+        updateHtmlStageSizing();
 
         const isMpeg = /\.(mpg|mpeg)$/i.test(entry.name);
         const mp4CompanionPath = entry.path.replace(/\.(mpg|mpeg)$/i, '.mp4');

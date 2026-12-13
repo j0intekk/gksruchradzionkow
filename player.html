@@ -397,6 +397,11 @@
         <button id="btn-home" title="Main Menu" disabled class="w-8 h-8 rounded-full flex items-center justify-center text-slate-200 hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition cursor-pointer">
           <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1v-9.5z" /></svg>
         </button>
+        <div class="w-px h-4 bg-slate-700/80 mx-0.5"></div>
+        <button id="btn-mute" title="Toggle Sound" class="w-8 h-8 rounded-full flex items-center justify-center text-slate-200 hover:bg-slate-800 transition cursor-pointer">
+          <svg id="icon-vol-on" class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14" /></svg>
+          <svg id="icon-vol-off" class="w-4 h-4 text-rose-400 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6" /></svg>
+        </button>
       </div>
 
       <!-- Non-blocking Toast Banner -->
@@ -723,19 +728,23 @@
         if (appState.firstPageRenderedWidth && appState.firstPageRenderedWidth > 0) {
           return Math.min(stageW, appState.firstPageRenderedWidth);
         }
-        return Math.min(stageW, 780);
+        return Math.min(stageW, Math.max(960, Math.round(stageW * 0.78)));
       }
 
       function setReferenceWidthFromNatural(naturalW) {
         if (!appState.firstPageNaturalWidth && naturalW && naturalW > 0) {
-          appState.firstPageNaturalWidth = naturalW;
           const stageW = swfStage.clientWidth || htmlStage.clientWidth || window.innerWidth || naturalW;
-          appState.firstPageRenderedWidth = Math.min(stageW, naturalW);
+          const stageH = swfStage.clientHeight || htmlStage.clientHeight || window.innerHeight || 720;
+          // Scale up small 2000-era CD dimensions (like 640px or 760px) so they fill ~85% of screen height comfortably
+          const comfortW = Math.min(Math.round(stageW * 0.85), Math.round(stageH * 1.15));
+          const targetNatural = Math.max(naturalW, comfortW);
+          appState.firstPageNaturalWidth = targetNatural;
+          appState.firstPageRenderedWidth = Math.min(stageW, targetNatural);
         }
       }
 
       function updateHtmlStageSizing() {
-        const stageW = htmlStage.clientWidth || swfStage.clientWidth || window.innerWidth || 780;
+        const stageW = htmlStage.clientWidth || swfStage.clientWidth || window.innerWidth || 960;
         const targetW = getReferencePageWidth(stageW);
         if (htmlFrameShell) {
           htmlFrameShell.style.width = `${targetW}px`;
@@ -984,6 +993,8 @@
             base: baseDir
           });
           suppressRuffleBanner(appState.rufflePlayer);
+          bridge.isMuted = false;
+          bridge.unlockAudio();
           applyAudioVolume();
         } catch (err) {
           console.error('SWF load failed:', err);
@@ -1387,6 +1398,7 @@
       if (btnMute) {
         btnMute.addEventListener('click', () => {
           bridge.isMuted = !bridge.isMuted;
+          bridge.unlockAudio();
           if (iconVolOn) iconVolOn.classList.toggle('hidden', bridge.isMuted);
           if (iconVolOff) iconVolOff.classList.toggle('hidden', !bridge.isMuted);
           applyAudioVolume();
